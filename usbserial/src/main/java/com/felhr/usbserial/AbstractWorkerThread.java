@@ -22,5 +22,14 @@ abstract class AbstractWorkerThread extends Thread {
         }
     }
 
+    /**
+     * Is the thread still meant to run?  False once stopThread() was
+     * called, for example while the device is being closed; an error of
+     * the connection is then expected and not worth reporting.
+     */
+    boolean isRunning() {
+        return keep;
+    }
+
     abstract void doRun();
 }

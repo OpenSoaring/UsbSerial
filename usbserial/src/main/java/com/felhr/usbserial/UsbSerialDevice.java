@@ -12,6 +12,7 @@ import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbRequest;
+import android.util.Log;
 
 public abstract class UsbSerialDevice implements UsbSerialInterface
 {
@@ -32,6 +33,8 @@ public abstract class UsbSerialDevice implements UsbSerialInterface
     protected static final int USB_TIMEOUT = 0;
 
     protected SerialBuffer serialBuffer;
+
+    private static final String TAG = "UsbSerialDevice";
 
     protected WorkerThread workerThread;
     protected WriteThread writeThread;
@@ -167,7 +170,8 @@ public abstract class UsbSerialDevice implements UsbSerialInterface
         {
             if (workerThread != null) {
                 workerThread.setCallback(mCallback);
-                workerThread.getUsbRequest().queue(serialBuffer.getReadBuffer(), SerialBuffer.DEFAULT_READ_BUFFER_SIZE);
+                if (!workerThread.getUsbRequest().queue(serialBuffer.getReadBuffer(), SerialBuffer.DEFAULT_READ_BUFFER_SIZE))
+                    workerThread.readFailed("the first read request could not be queued");
             }
         }else
         {
@@ -342,7 +346,19 @@ public abstract class UsbSerialDevice implements UsbSerialInterface
         public void doRun()
         {
             UsbRequest request = connection.requestWait();
-            if(request != null && request.getEndpoint().getType() == UsbConstants.USB_ENDPOINT_XFER_BULK
+            if(request == null)
+            {
+                /* The connection failed, for example after a USB reset
+                   of the device that Android does not report as a
+                   detach, when the kernel has bound its own driver to
+                   the interface.  No request is pending any more, so
+                   this thread would wait for ever, or spin if the call
+                   keeps failing. */
+                readFailed("requestWait() returned null");
+                return;
+            }
+
+            if(request.getEndpoint().getType() == UsbConstants.USB_ENDPOINT_XFER_BULK
                     && request.getEndpoint().getDirection() == UsbConstants.USB_DIR_IN)
             {
                 byte[] data = serialBuffer.getDataReceived();
@@ -365,9 +381,27 @@ public abstract class UsbSerialDevice implements UsbSerialInterface
                     serialBuffer.clearReadBuffer();
                     onReceivedData(data);
                 }
-                // Queue a new request
-                requestIN.queue(serialBuffer.getReadBuffer(), SerialBuffer.DEFAULT_READ_BUFFER_SIZE);
+                // Queue a new request; without it nothing more is read
+                if(!requestIN.queue(serialBuffer.getReadBuffer(), SerialBuffer.DEFAULT_READ_BUFFER_SIZE))
+                    readFailed("the next read request could not be queued");
             }
+        }
+
+        /**
+         * Stop reading after a failure of the connection and tell the
+         * caller, unless the device is being closed anyway, where a
+         * failing connection is expected.
+         */
+        void readFailed(String reason)
+        {
+            final boolean unexpected = isRunning();
+            stopThread();
+            if(!unexpected)
+                return;
+
+            Log.w(TAG, "USB read request failed: " + reason);
+            if(callback instanceof UsbReadErrorCallback)
+                ((UsbReadErrorCallback) callback).onReadError(reason);
         }
 
         public void setCallback(UsbReadCallback callback)

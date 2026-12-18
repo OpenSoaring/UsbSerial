@@ -99,4 +99,17 @@ public interface UsbSerialInterface
         void onReceivedData(byte[] data);
     }
 
+    /**
+     * Implemented in addition to UsbReadCallback by a caller that wants
+     * to learn when the asynchronous reading has stopped because the
+     * USB connection failed.  After the call no more data arrives on
+     * this device object; the caller has to close the device and open
+     * it again.  A separate interface keeps the existing callbacks
+     * source compatible.
+     */
+    interface UsbReadErrorCallback
+    {
+        void onReadError(String reason);
+    }
+
 }
